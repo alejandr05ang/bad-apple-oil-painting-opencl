@@ -18,13 +18,16 @@
 //  Ventanas VTK: el cubo (resultado, cámara, Bad Apple, Kuwahara) y el panel
 //  "Etapas del pipeline" con los 12 pasos intermedios (trackbar "Panel etapas",
 //  apagado por defecto).
-//  Las métricas de cada frame se guardan en metricas.csv
+//  Las métricas de cada frame se guardan en metricas_AAAAMMDD_HHMMSS.csv (un
+//  archivo por ejecución, en la carpeta desde donde se lanza: no se sobrescriben)
 // =============================================================================
 #include <opencv2/opencv.hpp>
 #include <opencv2/core/ocl.hpp>
 #include <opencv2/viz.hpp>
 
 #include <chrono>
+#include <csignal>
+#include <ctime>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
@@ -42,6 +45,15 @@ using namespace cv;
 #endif
 
 static const char* VENTANA_CONTROLES = "Controles";
+
+// Ctrl+C, cerrar la terminal o SIGTERM: salir del bucle con normalidad para
+// detener el audio (ffplay) y cerrar la cámara, en vez de morir de golpe.
+// Un segundo Ctrl+C sale de inmediato (ffplay muere solo: ver Audio.hpp).
+static volatile sig_atomic_t salirPedido = 0;
+static void pedirSalida(int) {
+    if (salirPedido) _exit(130);
+    salirPedido = 1;
+}
 static const char* NOMBRES_MODO[] = {"CPU (cv::Mat)", "GPU (cv::UMat + OpenCL)", "AMBOS (comparativa)"};
 static const Size TAM(640, 480);
 
@@ -132,6 +144,9 @@ static Mat leerImagen(const string& ruta) {
 }
 
 int main(int argc, char** argv) {
+    signal(SIGINT, pedirSalida);
+    signal(SIGTERM, pedirSalida);
+    signal(SIGHUP, pedirSalida);
     const string raiz = RUTA_RECURSOS;
     const string rutaBadApple = raiz + "/video/bad-apple.mp4";
     bool conAudio = true;
@@ -191,7 +206,7 @@ int main(int argc, char** argv) {
 
     // ------------------------------------------------------- Escena 3D (VTK)
     // Cubo de 4 caras WImage3D:
-    //   frente: resultado | derecha: cámara | atrás: Bad Apple | izquierda: manchas
+    //   frente: resultado | derecha: cámara | atrás: Bad Apple | izquierda: kernel propio DoG
     viz::Viz3d ventana3D("Bad Apple al Oleo - VTK (cv::viz)");
     ventana3D.setBackgroundColor(viz::Color(20, 20, 20), viz::Color(70, 50, 30));
     ventana3D.setWindowSize(Size(1024, 768));
@@ -248,14 +263,18 @@ int main(int argc, char** argv) {
     recGPU.cargarPaletas(cuadroGris, cuadroColor);
 
     UMat frameGPU, badAppleGPU;
-    Mat frame, frameBA, texFinal, texCamara, texBadApple, texManchas;
+    Mat frame, frameBA, texFinal, texCamara, texBadApple, texKernel;
 
     MonitorGPU monitorGPU;
     MedidorCPU medidorCPU;
     ReproductorAudio audio;
 
-    ofstream csv("metricas.csv");
-    csv << "tiempo_s,modo,bilateral_d,pasadas,kernel_dog,ms_cpu,ms_gpu,fps,ram_mb,cpu_pct,gpu_util_pct,gpu_mem_proceso_mb,largo_pincelada\n";
+    char nombreCsv[64];
+    time_t ahoraCsv = time(nullptr);
+    strftime(nombreCsv, sizeof nombreCsv, "metricas_%Y%m%d_%H%M%S.csv", localtime(&ahoraCsv));
+    ofstream csv(nombreCsv);
+    cout << "Métricas en: " << nombreCsv << endl;
+    csv << "tiempo_s,modo,bilateral_d,pasadas,kernel_dog,ms_cpu,ms_gpu,fps,ram_mb,cpu_pct,gpu_util_pct,gpu_mem_proceso_mb,largo_pincelada,cpu_ms_frame\n";
 
     using reloj = chrono::steady_clock;
     const auto inicio = reloj::now();
@@ -274,7 +293,7 @@ int main(int argc, char** argv) {
     if (conAudio) audio.iniciar(rutaBadApple);
 
     // ================================================================= Bucle
-    while (!ventana3D.wasStopped()) {
+    while (!ventana3D.wasStopped() && !salirPedido) {
         video >> frame;
         if (frame.empty()) {
             if (esArchivo) { video.set(CAP_PROP_POS_FRAMES, 0); continue; }
@@ -346,18 +365,22 @@ int main(int argc, char** argv) {
         // ---- Texturas de las caras del cubo
         aTextura(frame, texCamara);
         aTextura(frameBA, texBadApple);
-        if (modo == 0) { aTextura(etCPU.final, texFinal); etCPU.kuwa.convertTo(texManchas, CV_8U, 255); }
-        else           { aTextura(etGPU.final, texFinal); etGPU.kuwa.convertTo(texManchas, CV_8U, 255); }
+        // Respuesta del kernel propio DoG sobre la cámara (K * I), con signo:
+        // gris = 0 (zona plana), claro = lado claro del borde, oscuro = lado oscuro
+        Mat respuesta;
+        if (modo == 0) { aTextura(etCPU.final, texFinal); etCPU.respLapiz.convertTo(respuesta, CV_8U, 3, 128); }
+        else           { aTextura(etGPU.final, texFinal); etGPU.respLapiz.convertTo(respuesta, CV_8U, 3, 128); }
+        aTextura(respuesta, texKernel);
         etiquetar(texFinal,    "Resultado");
         etiquetar(texCamara,   "Camara");
         etiquetar(texBadApple, "Bad Apple original");
-        etiquetar(texManchas,  "Manchas (Kuwahara)");
+        etiquetar(texKernel,   "Kernel propio DoG");
         // WImage3D muestra la textura reflejada vista desde fuera del cubo
-        for (Mat* t : {&texFinal, &texCamara, &texBadApple, &texManchas}) flip(*t, *t, 1);
+        for (Mat* t : {&texFinal, &texCamara, &texBadApple, &texKernel}) flip(*t, *t, 1);
         caraFrente.setImage(texFinal);
         caraDerecha.setImage(texCamara);
         caraAtras.setImage(texBadApple);
-        caraIzquierda.setImage(texManchas);
+        caraIzquierda.setImage(texKernel);
 
         // ---- Panel de etapas (fuera de la medición de ms: solo visualización)
         if (ventanaEtapas && ventanaEtapas->wasStopped()) {     // la cerraron con la X
@@ -387,6 +410,7 @@ int main(int argc, char** argv) {
         fps = (fps == 0) ? 1.0 / dt : 0.9 * fps + 0.1 * (1.0 / dt);
         double ram = ramProcesoMB();
         double cpu = medidorCPU.porcentaje();
+        double cpuMsFrame = medidorCPU.msPorFrame();
         int gpuUtil = monitorGPU.utilizacion, gpuMem = monitorGPU.memoriaProceso;
 
         char buf[1024], tiempos[256];
@@ -395,10 +419,10 @@ int main(int argc, char** argv) {
         else                snprintf(tiempos, sizeof tiempos, "CPU: %.2f ms  |  GPU (OpenCL): %.2f ms  |  Aceleracion: x%.1f",
                                      emaCPU, emaGPU, emaGPU > 0 ? emaCPU / emaGPU : 0.0);
         snprintf(buf, sizeof buf,
-                 "Modo: %s\n%s\nFPS: %.1f   RAM proceso: %.0f MB   CPU proceso: %.0f %%\n"
+                 "Modo: %s\n%s\nFPS: %.1f   RAM proceso: %.0f MB   CPU proceso: %.0f %% (%.1f ms CPU/frame)\n"
                  "GPU %s: uso %d %%  VRAM proceso %d MB\n"
                  "Bilateral d: %d x%d pasadas   Kernel DoG: %dx%d   Pincelada L: %d",
-                 NOMBRES_MODO[modo], tiempos, fps, ram, cpu,
+                 NOMBRES_MODO[modo], tiempos, fps, ram, cpu, cpuMsFrame,
                  ocl::Device::getDefault().name().c_str(), gpuUtil, gpuMem,
                  p.bilateralD, p.pasadasBilateral, p.kernelDoG, p.kernelDoG, p.largoPincelada);
         textoMetricas.setText(buf);
@@ -406,7 +430,7 @@ int main(int argc, char** argv) {
         csv << chrono::duration<double>(ahora - inicio).count() << ',' << modo << ','
             << p.bilateralD << ',' << p.pasadasBilateral << ',' << p.kernelDoG << ','
             << msCPU << ',' << msGPU << ',' << fps << ',' << ram << ',' << cpu << ','
-            << gpuUtil << ',' << gpuMem << ',' << p.largoPincelada << '\n';
+            << gpuUtil << ',' << gpuMem << ',' << p.largoPincelada << ',' << cpuMsFrame << '\n';
         if (++framesProcesados % 30 == 0) csv.flush();   // no perder datos si se cierra a la fuerza
 
         // ---- Eventos: VTK y ventana de controles
@@ -414,6 +438,10 @@ int main(int argc, char** argv) {
         if (ventanaEtapas) ventanaEtapas->spinOnce(1, true);
         int tecla = waitKey(1);
         if (tecla == 'q' || tecla == 27) break;
+        // Cerrar la ventana de controles con la X también termina la aplicación
+        // (con el backend GTK, WND_PROP_VISIBLE siempre da -1; AUTOSIZE da -1
+        //  solo cuando la ventana ya no existe)
+        if (getWindowProperty(VENTANA_CONTROLES, WND_PROP_AUTOSIZE) < 0) break;
         if (tecla == 'm') setTrackbarPos("Modo 0CPU 1GPU 2AMBOS", VENTANA_CONTROLES, (modo + 1) % 3);
         if (tecla == ' ') setTrackbarPos("Rotar cubo", VENTANA_CONTROLES, rotar ? 0 : 1);
     }

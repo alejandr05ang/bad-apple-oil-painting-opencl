@@ -163,7 +163,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // m = [msCPU, msGPU, emaCPU, emaGPU, fps, ramMB, cpu%]
+    // m = [msCPU, msGPU, emaCPU, emaGPU, fps, ramMB, cpu%, ms de CPU por frame]
     private fun textoMetricas(m: DoubleArray): String {
         val tiempos = when (modo) {
             0 -> "CPU: %.2f ms".format(m[2])
@@ -173,7 +173,7 @@ class MainActivity : Activity() {
         }
         val k = controles.joinToString("  ") { "${it.nombre}=${it.valor}" }
         return "Modo: ${nombresModo[modo]}\n$tiempos\n" +
-            "FPS: %.1f   RAM proceso: %.0f MB   CPU proceso: %.0f %%\n".format(m[4], m[5], m[6]) +
+            "FPS: %.1f   RAM proceso: %.0f MB   CPU proceso: %.0f %% (%.1f ms CPU/frame)\n".format(m[4], m[5], m[6], m[7]) +
             "$estadoOpenCL\n$k"
     }
 

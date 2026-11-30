@@ -28,22 +28,31 @@ inline double ramProcesoMB() {
     return -1;
 }
 
-// % de CPU usado por el proceso (100% = un núcleo completo)
+// % de CPU usado por el proceso (100% = un núcleo completo) y ms de CPU por
+// frame. porcentaje() se llama UNA vez por frame: así también cuenta frames.
+//   El % depende de cuántos frames por segundo se procesan (un modo más rápido
+//   hace más frames y puede marcar más %); los ms de CPU por frame no, por eso
+//   son la comparación justa entre el pipeline CPU y el GPU.
 class MedidorCPU {
     std::clock_t c0 = std::clock();
     std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
-    double ultimo = 0;
+    double ultimo = 0, ultimoMsFrame = 0;
+    int frames = 0;
 public:
     double porcentaje() {
+        frames++;
         auto t1 = std::chrono::steady_clock::now();
         double real = std::chrono::duration<double>(t1 - t0).count();
         if (real >= 0.5) {  // ventana de medición de 0.5 s
             std::clock_t c1 = std::clock();
-            ultimo = 100.0 * (double(c1 - c0) / CLOCKS_PER_SEC) / real;
-            c0 = c1; t0 = t1;
+            double cpuSeg = double(c1 - c0) / CLOCKS_PER_SEC;   // CPU de todos los hilos
+            ultimo = 100.0 * cpuSeg / real;
+            ultimoMsFrame = 1000.0 * cpuSeg / frames;
+            c0 = c1; t0 = t1; frames = 0;
         }
         return ultimo;
     }
+    double msPorFrame() const { return ultimoMsFrame; }
 };
 
 // Consulta periódica a nvidia-smi (no bloquea el bucle de video)

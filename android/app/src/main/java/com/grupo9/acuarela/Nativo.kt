@@ -24,7 +24,7 @@ object Nativo {
     /**
      * Procesa un frame y lo dibuja en los dos Bitmap.
      * parametros = [modo, etapa, bilateralD, pasadas, kernelDoG, bordes x10, relieve x10, lapiz x10, largo pincelada, radio Kuwahara]
-     * Devuelve [msCPU, msGPU, emaCPU, emaGPU, fps, ramMB, cpu%] o null si no hubo frame.
+     * Devuelve [msCPU, msGPU, emaCPU, emaGPU, fps, ramMB, cpu%, ms de CPU por frame] o null si no hubo frame.
      */
     external fun procesar(original: Bitmap, resultado: Bitmap, parametros: IntArray, posicionAudioMs: Long): DoubleArray?
 }

@@ -1,23 +1,25 @@
 #!/usr/bin/env python3
 # =============================================================================
-#  graficar_metricas.py - Gráficas para el informe a partir de metricas.csv
+#  graficar_metricas.py - Gráficas para el informe a partir de un CSV de métricas
 #
-#  Uso:   python3 graficar_metricas.py [metricas.csv] [carpeta_salida]
+#  Uso:   python3 graficar_metricas.py [metricas_AAAAMMDD_HHMMSS.csv] [carpeta_salida]
+#         (sin argumentos usa el metricas*.csv más reciente de la carpeta actual)
 #
 #  Genera (PNG, 150 dpi):
 #   1_tiempo_por_frame.png   ms por frame CPU vs GPU a lo largo de la ejecución
-#   2_resumen_cpu_gpu.png    ms promedio, FPS y RAM: CPU vs GPU (modos 0 y 1)
+#   2_resumen_cpu_gpu.png    ms, FPS, RAM y CPU por frame: CPU vs GPU (modos 0 y 1)
 #   3_escalado_bilateral.png ms vs diámetro del bilateral (saturación)
 #   4_escalado_kernel_dog.png ms vs tamaño del kernel DoG (saturación)
 #   5_escalado_pincelada.png ms vs largo de la pincelada (saturación)
 #  y un resumen numérico en consola (para copiar al informe).
 #
-#  Columnas de metricas.csv (las escribe vision.bin):
+#  Columnas del CSV (las escriben vision.bin y la app Android):
 #   tiempo_s, modo (0 CPU, 1 GPU, 2 AMBOS), bilateral_d, pasadas, kernel_dog,
 #   ms_cpu, ms_gpu (-1 = no medido), fps, ram_mb, cpu_pct, gpu_util_pct,
-#   gpu_mem_proceso_mb, largo_pincelada (los CSV antiguos no la tienen)
+#   gpu_mem_proceso_mb, largo_pincelada, cpu_ms_frame (los CSV antiguos no las tienen)
 # =============================================================================
 import csv
+import glob
 import os
 import sys
 
@@ -64,6 +66,14 @@ def mediana(xs):
     return xs[m] if len(xs) % 2 else (xs[m - 1] + xs[m]) / 2
 
 
+def cpu_ms(r):
+    """ms de CPU gastados por frame (todos los hilos). Los CSV antiguos no traen la
+    columna: se estima con %CPU y FPS (CPU por segundo / frames por segundo)."""
+    if "cpu_ms_frame" in r:
+        return r["cpu_ms_frame"]
+    return r["cpu_pct"] / 100.0 * 1000.0 / r["fps"] if r["fps"] > 0 else -1
+
+
 def guardar(fig, carpeta, nombre):
     ruta = os.path.join(carpeta, nombre)
     fig.tight_layout()
@@ -100,8 +110,10 @@ def resumen(filas, carpeta):
         ("Tiempo por frame (ms)", ms_cpu, ms_gpu, "{:.1f}"),
         ("FPS de la aplicación", media([r["fps"] for r in cpu]), media([r["fps"] for r in gpu]), "{:.1f}"),
         ("RAM del proceso (MB)", media([r["ram_mb"] for r in cpu]), media([r["ram_mb"] for r in gpu]), "{:.0f}"),
+        ("CPU por frame (ms)", media([cpu_ms(r) for r in cpu if cpu_ms(r) > 0]),
+         media([cpu_ms(r) for r in gpu if cpu_ms(r) > 0]), "{:.1f}"),
     ]
-    fig, ejes = plt.subplots(1, 3, figsize=(11, 3.8))
+    fig, ejes = plt.subplots(1, 4, figsize=(14, 3.8))
     for ax, (titulo, vc, vg, fmt) in zip(ejes, metricas):
         etiquetas, valores = ["CPU\n(cv::Mat)", "GPU\n(cv::UMat)"], [vc, vg]
         barras = ax.bar(etiquetas, valores, width=0.55,
@@ -155,7 +167,13 @@ def escalado(filas, carpeta, parametro, titulo, eje_x, nombre):
 
 
 def main():
-    ruta = sys.argv[1] if len(sys.argv) > 1 else "metricas.csv"
+    if len(sys.argv) > 1:
+        ruta = sys.argv[1]
+    else:
+        candidatos = sorted(glob.glob("metricas*.csv"), key=os.path.getmtime)
+        if not candidatos:
+            sys.exit("No hay ningún metricas*.csv en la carpeta actual")
+        ruta = candidatos[-1]
     carpeta = sys.argv[2] if len(sys.argv) > 2 else "graficas"
     os.makedirs(carpeta, exist_ok=True)
     filas = leer(ruta)

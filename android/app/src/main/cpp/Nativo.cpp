@@ -173,7 +173,7 @@ Java_com_grupo9_acuarela_Nativo_iniciar(JNIEnv* env, jobject, jstring jBA, jstri
     E.csv.clear();
     E.csv.open(texto(jCsv));
     LOG("CSV: %s (%s)", texto(jCsv).c_str(), E.csv.is_open() ? "ok" : "ERROR");
-    E.csv << "tiempo_s,modo,bilateral_d,pasadas,kernel_dog,ms_cpu,ms_gpu,fps,ram_mb,cpu_pct,gpu_util_pct,gpu_mem_proceso_mb,largo_pincelada\n";
+    E.csv << "tiempo_s,modo,bilateral_d,pasadas,kernel_dog,ms_cpu,ms_gpu,fps,ram_mb,cpu_pct,gpu_util_pct,gpu_mem_proceso_mb,largo_pincelada,cpu_ms_frame\n";
     E.inicio = reloj::now();
     return env->NewStringUTF(estado.c_str());
 }
@@ -203,7 +203,7 @@ Java_com_grupo9_acuarela_Nativo_cerrarCamara(JNIEnv*, jobject) {
 // procesar(bmpOriginal, bmpResultado, parametros, posicionAudioMs)
 //   parametros = [modo, etapa, bilateralD, pasadas, kernelDoG,
 //                 bordes x10, relieve x10, lapiz x10, largo pincelada, radio Kuwahara]
-//   devuelve   = [msCPU, msGPU, emaCPU, emaGPU, fps, ramMB, cpu%]  (o null)
+//   devuelve   = [msCPU, msGPU, emaCPU, emaGPU, fps, ramMB, cpu%, ms CPU/frame]  (o null)
 // -----------------------------------------------------------------------------
 JNIEXPORT jdoubleArray JNICALL
 Java_com_grupo9_acuarela_Nativo_procesar(JNIEnv* env, jobject, jobject bmpOriginal,
@@ -280,15 +280,16 @@ Java_com_grupo9_acuarela_Nativo_procesar(JNIEnv* env, jobject, jobject bmpOrigin
     E.tAnterior = ahora;
     if (dt > 0) E.fps = (E.fps == 0) ? 1.0 / dt : 0.9 * E.fps + 0.1 * (1.0 / dt);
 
-    double r[7] = {msCPU, msGPU, E.emaCPU, E.emaGPU, E.fps, ramProcesoMB(), E.medidorCPU.porcentaje()};
+    double r[8] = {msCPU, msGPU, E.emaCPU, E.emaGPU, E.fps, ramProcesoMB(), E.medidorCPU.porcentaje(), 0};
+    r[7] = E.medidorCPU.msPorFrame();
     if (E.csv.is_open()) {
         E.csv << std::chrono::duration<double>(ahora - E.inicio).count() << ',' << modo << ','
               << p.bilateralD << ',' << p.pasadasBilateral << ',' << p.kernelDoG << ','
-              << msCPU << ',' << msGPU << ',' << E.fps << ',' << r[5] << ',' << r[6] << ",-1,-1," << p.largoPincelada << '\n';
+              << msCPU << ',' << msGPU << ',' << E.fps << ',' << r[5] << ',' << r[6] << ",-1,-1," << p.largoPincelada << ',' << r[7] << '\n';
         if (++E.frames % 30 == 0) E.csv.flush();
     }
-    jdoubleArray salida = env->NewDoubleArray(7);
-    env->SetDoubleArrayRegion(salida, 0, 7, r);
+    jdoubleArray salida = env->NewDoubleArray(8);
+    env->SetDoubleArrayRegion(salida, 0, 8, r);
     return salida;
 }
 
