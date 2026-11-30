@@ -9,12 +9,13 @@
 #   2_resumen_cpu_gpu.png    ms promedio, FPS y RAM: CPU vs GPU (modos 0 y 1)
 #   3_escalado_bilateral.png ms vs diámetro del bilateral (saturación)
 #   4_escalado_kernel_dog.png ms vs tamaño del kernel DoG (saturación)
+#   5_escalado_pincelada.png ms vs largo de la pincelada (saturación)
 #  y un resumen numérico en consola (para copiar al informe).
 #
 #  Columnas de metricas.csv (las escribe vision.bin):
 #   tiempo_s, modo (0 CPU, 1 GPU, 2 AMBOS), bilateral_d, pasadas, kernel_dog,
 #   ms_cpu, ms_gpu (-1 = no medido), fps, ram_mb, cpu_pct, gpu_util_pct,
-#   gpu_mem_proceso_mb
+#   gpu_mem_proceso_mb, largo_pincelada (los CSV antiguos no la tienen)
 # =============================================================================
 import csv
 import os
@@ -91,9 +92,10 @@ def resumen(filas, carpeta):
     El modo AMBOS no se usa para FPS/RAM porque ejecuta los dos pipelines."""
     cpu = [r for r in filas if r["modo"] == 0]
     gpu = [r for r in filas if r["modo"] == 1]
-    # ms: también se aprovechan las mediciones del modo AMBOS
-    ms_cpu = media([r["ms_cpu"] for r in filas if r["ms_cpu"] >= 0])
-    ms_gpu = media([r["ms_gpu"] for r in filas if r["ms_gpu"] >= 0])
+    # ms: en AMBOS los dos pipelines compiten por el mismo procesador y la CPU
+    # sale más lenta que sola; se usan los modos 0 y 1 y AMBOS solo si faltan.
+    ms_cpu = media([r["ms_cpu"] for r in (cpu or filas) if r["ms_cpu"] >= 0])
+    ms_gpu = media([r["ms_gpu"] for r in (gpu or filas) if r["ms_gpu"] >= 0])
     metricas = [
         ("Tiempo por frame (ms)", ms_cpu, ms_gpu, "{:.1f}"),
         ("FPS de la aplicación", media([r["fps"] for r in cpu]), media([r["fps"] for r in gpu]), "{:.1f}"),
@@ -120,7 +122,10 @@ def resumen(filas, carpeta):
 def escalado(filas, carpeta, parametro, titulo, eje_x, nombre):
     """ms (mediana) por valor del parámetro, dejando FIJOS los demás parámetros
     (en su valor más frecuente) para no mezclar efectos."""
-    otros = [c for c in ("bilateral_d", "pasadas", "kernel_dog") if c != parametro]
+    if parametro not in filas[0]:
+        return
+    otros = [c for c in ("bilateral_d", "pasadas", "kernel_dog", "largo_pincelada")
+             if c != parametro and c in filas[0]]
     for c in otros:
         valores_c = [r[c] for r in filas]
         fijo = max(set(valores_c), key=valores_c.count)
@@ -164,6 +169,8 @@ def main():
              "Diámetro de la ventana del bilateral (d)", "3_escalado_bilateral.png")
     escalado(filas, carpeta, "kernel_dog", "Escalado con el kernel propio DoG",
              "Tamaño del kernel DoG (n × n)", "4_escalado_kernel_dog.png")
+    escalado(filas, carpeta, "largo_pincelada", "Escalado con el largo de la pincelada",
+             "Muestras a cada lado (L, 2L+1 remap)", "5_escalado_pincelada.png")
 
     print("\nResumen para el informe:")
     for titulo, vc, vg, fmt in metricas:

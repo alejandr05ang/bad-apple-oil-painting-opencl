@@ -113,9 +113,13 @@ static void etapaAVista(const EtapasAcuarela<M>& e, int etapa, Mat& vista) {
     M tmp;
     switch (etapa) {
         case 1:  e.alfa1.convertTo(tmp, CV_8U, 255); break;   // máscara Bad Apple
-        case 3:  e.manchas.copyTo(tmp); break;                 // abstracción
-        case 4:  e.borde.convertTo(tmp, CV_8U, 255); break;   // borde húmedo (DoG)
+        case 3:  e.manchas.copyTo(tmp); break;                 // reducción de ruido
+        case 4:  e.borde.convertTo(tmp, CV_8U, 255); break;   // borde de las pinceladas (DoG)
         case 5:  e.lapiz.convertTo(tmp, CV_8U, 255); break;   // lápiz (DoG)
+        case 6:  e.trazos.convertTo(tmp, CV_8U, 64, 128); break;     // trazos (LIC), 0 = gris
+        case 7:  e.kuwa.convertTo(tmp, CV_8U, 255); break;           // manchas (Kuwahara)
+        case 8:  e.pincel.convertTo(tmp, CV_8U, 255); break;         // color arrastrado (LIC)
+        case 9:  e.luz.convertTo(tmp, CV_8U, 127); break;            // relieve (luz difusa)
         default: e.final.copyTo(tmp); break;                   // resultado
     }
     tmp.copyTo(vista);   // con UMat: descarga de la VRAM a la RAM
@@ -169,7 +173,7 @@ Java_com_grupo9_acuarela_Nativo_iniciar(JNIEnv* env, jobject, jstring jBA, jstri
     E.csv.clear();
     E.csv.open(texto(jCsv));
     LOG("CSV: %s (%s)", texto(jCsv).c_str(), E.csv.is_open() ? "ok" : "ERROR");
-    E.csv << "tiempo_s,modo,bilateral_d,pasadas,kernel_dog,ms_cpu,ms_gpu,fps,ram_mb,cpu_pct,gpu_util_pct,gpu_mem_proceso_mb\n";
+    E.csv << "tiempo_s,modo,bilateral_d,pasadas,kernel_dog,ms_cpu,ms_gpu,fps,ram_mb,cpu_pct,gpu_util_pct,gpu_mem_proceso_mb,largo_pincelada\n";
     E.inicio = reloj::now();
     return env->NewStringUTF(estado.c_str());
 }
@@ -198,7 +202,7 @@ Java_com_grupo9_acuarela_Nativo_cerrarCamara(JNIEnv*, jobject) {
 // -----------------------------------------------------------------------------
 // procesar(bmpOriginal, bmpResultado, parametros, posicionAudioMs)
 //   parametros = [modo, etapa, bilateralD, pasadas, kernelDoG,
-//                 bordes x10, grano x100, lapiz x10]
+//                 bordes x10, relieve x10, lapiz x10, largo pincelada, radio Kuwahara]
 //   devuelve   = [msCPU, msGPU, emaCPU, emaGPU, fps, ramMB, cpu%]  (o null)
 // -----------------------------------------------------------------------------
 JNIEXPORT jdoubleArray JNICALL
@@ -222,16 +226,18 @@ Java_com_grupo9_acuarela_Nativo_procesar(JNIEnv* env, jobject, jobject bmpOrigin
     }
 
     // ---- Controles de la interfaz
-    jint q[8];
-    env->GetIntArrayRegion(jParam, 0, 8, q);
+    jint q[10];
+    env->GetIntArrayRegion(jParam, 0, 10, q);
     const int modo = q[0], etapa = q[1];
     ParametrosAcuarela p;
     p.bilateralD       = std::max(1, (int)q[2]);
     p.pasadasBilateral = std::max(1, (int)q[3]);
     p.kernelDoG        = hacerImpar(q[4], 3);
     p.fBorde           = q[5] / 10.0;
-    p.fGrano           = q[6] / 100.0;
+    p.fRelieve         = q[6] / 10.0;
     p.fLapiz           = q[7] / 10.0;
+    p.largoPincelada   = std::max(0, (int)q[8]);
+    p.radioKuwahara    = std::max(1, (int)q[9]);
 
     if (modo != E.modoAnterior) { E.emaCPU = E.emaGPU = 0; E.modoAnterior = modo; }
     E.recCPU.actualizar(p, TAM);
@@ -278,7 +284,7 @@ Java_com_grupo9_acuarela_Nativo_procesar(JNIEnv* env, jobject, jobject bmpOrigin
     if (E.csv.is_open()) {
         E.csv << std::chrono::duration<double>(ahora - E.inicio).count() << ',' << modo << ','
               << p.bilateralD << ',' << p.pasadasBilateral << ',' << p.kernelDoG << ','
-              << msCPU << ',' << msGPU << ',' << E.fps << ',' << r[5] << ',' << r[6] << ",-1,-1\n";
+              << msCPU << ',' << msGPU << ',' << E.fps << ',' << r[5] << ',' << r[6] << ",-1,-1," << p.largoPincelada << '\n';
         if (++E.frames % 30 == 0) E.csv.flush();
     }
     jdoubleArray salida = env->NewDoubleArray(7);
