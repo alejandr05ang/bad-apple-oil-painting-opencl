@@ -10,13 +10,12 @@
 #   2_resumen_cpu_gpu.png    ms, FPS, RAM y CPU por frame: CPU vs GPU (modos 0 y 1)
 #   3_escalado_bilateral.png ms vs diámetro del bilateral (saturación)
 #   4_escalado_kernel_dog.png ms vs tamaño del kernel DoG (saturación)
-#   5_escalado_pincelada.png ms vs largo de la pincelada (saturación)
 #  y un resumen numérico en consola (para copiar al informe).
 #
 #  Columnas del CSV (las escriben vision.bin y la app Android):
 #   tiempo_s, modo (0 CPU, 1 GPU, 2 AMBOS), bilateral_d, pasadas, kernel_dog,
 #   ms_cpu, ms_gpu (-1 = no medido), fps, ram_mb, cpu_pct, gpu_util_pct,
-#   gpu_mem_proceso_mb, largo_pincelada, cpu_ms_frame (los CSV antiguos no las tienen)
+#   gpu_mem_proceso_mb, radio_kuwahara, cpu_ms_frame (los CSV antiguos no las tienen)
 # =============================================================================
 import csv
 import glob
@@ -136,7 +135,7 @@ def escalado(filas, carpeta, parametro, titulo, eje_x, nombre):
     (en su valor más frecuente) para no mezclar efectos."""
     if parametro not in filas[0]:
         return
-    otros = [c for c in ("bilateral_d", "pasadas", "kernel_dog", "largo_pincelada")
+    otros = [c for c in ("bilateral_d", "pasadas", "kernel_dog", "radio_kuwahara", "largo_pincelada")
              if c != parametro and c in filas[0]]
     for c in otros:
         valores_c = [r[c] for r in filas]
@@ -187,8 +186,6 @@ def main():
              "Diámetro de la ventana del bilateral (d)", "3_escalado_bilateral.png")
     escalado(filas, carpeta, "kernel_dog", "Escalado con el kernel propio DoG",
              "Tamaño del kernel DoG (n × n)", "4_escalado_kernel_dog.png")
-    escalado(filas, carpeta, "largo_pincelada", "Escalado con el largo de la pincelada",
-             "Muestras a cada lado (L, 2L+1 remap)", "5_escalado_pincelada.png")
 
     print("\nResumen para el informe:")
     for titulo, vc, vg, fmt in metricas:

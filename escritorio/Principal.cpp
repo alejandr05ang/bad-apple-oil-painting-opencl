@@ -15,8 +15,8 @@
 //         m       -> modo CPU / GPU / AMBOS
 //         espacio -> rotación del cubo on/off
 //         q, ESC  -> salir
-//  Ventanas VTK: el cubo (resultado, cámara, Bad Apple, Kuwahara) y el panel
-//  "Etapas del pipeline" con los 12 pasos intermedios (trackbar "Panel etapas",
+//  Ventanas VTK: el cubo (resultado, cámara, Bad Apple, kernel propio DoG) y el
+//  panel "Etapas del pipeline" con los 8 pasos intermedios (trackbar "Panel etapas",
 //  apagado por defecto).
 //  Las métricas de cada frame se guardan en metricas_AAAAMMDD_HHMMSS.csv (un
 //  archivo por ejecución, en la carpeta desde donde se lanza: no se sobrescriben)
@@ -79,33 +79,24 @@ static void etiquetar(Mat& img, const string& texto, double escala = 0.8) {
 // Las etapas en coma flotante se escalan a [0, 255] solo para verlas.
 // ---------------------------------------------------------------------------
 static const Size TAM_ETAPA(320, 240);
-static const char* NOMBRES_ETAPA[12] = {
-    "1. Camara",                  "2. Mascara Bad Apple",     "3. Ruido (bilateral+mediana)",
-    "4. Paletas (Reinhard)",      "5. Kuwahara",              "6. Direccion (tensor)",
-    "7. Trazos (LIC)",            "8. Color arrastrado (LIC)", "9. Borde (DoG propio)",
-    "10. Lapiz (DoG propio)",     "11. Relieve (luz)",        "12. Resultado",
+static const int NUM_ETAPAS = 8;                    // cuadrícula de 4 x 2
+static const char* NOMBRES_ETAPA[NUM_ETAPAS] = {
+    "1. Camara",              "2. Mascara Bad Apple",  "3. Ruido (bilateral)",  "4. Paletas (Reinhard)",
+    "5. Kuwahara",            "6. Borde (DoG propio)", "7. Relieve (luz)",      "8. Resultado",
 };
 
 template <typename M>
 static void etapasAImagenes(const EtapasAcuarela<M>& e, const Mat& camara, vector<Mat>& img) {
-    img.resize(12);
+    img.resize(NUM_ETAPAS);
     camara.copyTo(img[0]);
     e.alfa1.convertTo(img[1], CV_8U, 255);
     e.manchas.copyTo(img[2]);
     e.color.copyTo(img[3]);
     e.kuwaPeq.convertTo(img[4], CV_8U, 255);
-    // Dirección del pincel como color: tono = ángulo θ − 90° (0..180 en HSV de OpenCV)
-    Mat tono, hsv;
-    e.angulo.convertTo(tono, CV_8U, 180.0 / CV_PI, -90.0);
-    merge(vector<Mat>{tono, Mat(tono.size(), CV_8U, Scalar(200)), Mat(tono.size(), CV_8U, Scalar(255))}, hsv);
-    cvtColor(hsv, img[5], COLOR_HSV2BGR);
-    e.trazos.convertTo(img[6], CV_8U, 100, 128);       // 0 -> gris medio
-    e.pincel.convertTo(img[7], CV_8U, 255);
-    e.borde.convertTo(img[8], CV_8U, 4 * 255);        // x4 para que se vea (satura)
-    e.lapiz.convertTo(img[9], CV_8U, 255);
-    e.luz.convertTo(img[10], CV_8U, 600, 128 - 600);   // (luz − 1)·600 + 128: realza el relieve
-    e.final.copyTo(img[11]);
-    for (int i = 0; i < 12; i++) {
+    e.borde.convertTo(img[5], CV_8U, 4 * 255);        // x4 para que se vea (satura)
+    e.luz.convertTo(img[6], CV_8U, 600, 128 - 600);    // (luz − 1)·600 + 128: realza el relieve
+    e.final.copyTo(img[7]);
+    for (int i = 0; i < NUM_ETAPAS; i++) {
         if (img[i].channels() == 1) cvtColor(img[i], img[i], COLOR_GRAY2BGR);
         resize(img[i], img[i], TAM_ETAPA, 0, 0, INTER_AREA);
         etiquetar(img[i], NOMBRES_ETAPA[i], 0.45);
@@ -188,11 +179,9 @@ int main(int argc, char** argv) {
         {"Bilateral d",           31, p.bilateralD},
         {"Pasadas bilateral",     6,  p.pasadasBilateral},
         {"Kernel DoG (n)",        61, p.kernelDoG},
-        {"Largo pincelada",       12, p.largoPincelada},
-        {"Bordes x10",            60, int(p.fBorde * 10)},
+        {"Bordes x10",            10, int(p.fBorde * 10)},
         {"Radio Kuwahara",        12, p.radioKuwahara},
         {"Relieve x10",           40, int(p.fRelieve * 10)},
-        {"Lapiz x10",             40, int(p.fLapiz * 10)},
         {"Contraste paletas",     50, int(p.contrasteL)},
         {"Croma color x100",      200, int(p.cromaColor * 100)},
         {"Rotar cubo",            1,  1},
@@ -234,26 +223,26 @@ int main(int argc, char** argv) {
     // ------------------------------------------ Panel de etapas (2.ª escena VTK)
     // Cuadrícula 4 x 3 de planos WImage3D, uno por etapa, mirando a la cámara.
     // Se crea la primera vez que se activa el trackbar "Panel etapas" (apagado
-    // por defecto: bajar 12 etapas de la GPU en cada frame resta FPS).
+    // por defecto: bajar las etapas de la GPU en cada frame resta FPS).
     unique_ptr<viz::Viz3d> ventanaEtapas;
     vector<viz::WImage3D> panelesEtapa;
     vector<Mat> imgEtapas;
     auto abrirPanelEtapas = [&]() {
         ventanaEtapas = make_unique<viz::Viz3d>("Etapas del pipeline - VTK (cv::viz)");
         ventanaEtapas->setBackgroundColor(viz::Color(25, 25, 25), viz::Color(25, 25, 25));
-        ventanaEtapas->setWindowSize(Size(1280, 760));
+        ventanaEtapas->setWindowSize(Size(1280, 600));
         const Size2d tamPanel(1.0, 0.75);
         Mat negroEtapa(TAM_ETAPA, CV_8UC3, Scalar::all(0));
         panelesEtapa.clear();
-        panelesEtapa.reserve(12);
-        for (int i = 0; i < 12; i++) {
+        panelesEtapa.reserve(NUM_ETAPAS);
+        for (int i = 0; i < NUM_ETAPAS; i++) {
             panelesEtapa.emplace_back(negroEtapa, tamPanel);
             const int col = i % 4, fila = i / 4;
             // (VTK ve la escena reflejada: x e y van invertidos para leerla en orden)
-            const Affine3d pose(Vec3d(0, 0, 0), Vec3d((1.5 - col) * 1.08, (fila - 1) * 0.86, 0));
+            const Affine3d pose(Vec3d(0, 0, 0), Vec3d((1.5 - col) * 1.08, (fila - 0.5) * 0.86, 0));
             ventanaEtapas->showWidget("etapa" + to_string(i), panelesEtapa[i], pose);
         }
-        ventanaEtapas->setViewerPose(viz::makeCameraPose(Vec3d(0, 0, 5.2), Vec3d(0, 0, 0), Vec3d(0, 1, 0)));
+        ventanaEtapas->setViewerPose(viz::makeCameraPose(Vec3d(0, 0, 4.6), Vec3d(0, 0, 0), Vec3d(0, 1, 0)));
     };
 
     // ---------------------------------------------------- Estado del pipeline
@@ -274,7 +263,7 @@ int main(int argc, char** argv) {
     strftime(nombreCsv, sizeof nombreCsv, "metricas_%Y%m%d_%H%M%S.csv", localtime(&ahoraCsv));
     ofstream csv(nombreCsv);
     cout << "Métricas en: " << nombreCsv << endl;
-    csv << "tiempo_s,modo,bilateral_d,pasadas,kernel_dog,ms_cpu,ms_gpu,fps,ram_mb,cpu_pct,gpu_util_pct,gpu_mem_proceso_mb,largo_pincelada,cpu_ms_frame\n";
+    csv << "tiempo_s,modo,bilateral_d,pasadas,kernel_dog,ms_cpu,ms_gpu,fps,ram_mb,cpu_pct,gpu_util_pct,gpu_mem_proceso_mb,radio_kuwahara,cpu_ms_frame\n";
 
     using reloj = chrono::steady_clock;
     const auto inicio = reloj::now();
@@ -325,10 +314,8 @@ int main(int argc, char** argv) {
         p.pasadasBilateral = max(1, barra("Pasadas bilateral"));
         p.kernelDoG        = hacerImpar(estableDoG.leer(barra("Kernel DoG (n)")), 3);
         p.fBorde           = barra("Bordes x10") / 10.0;
-        p.largoPincelada   = barra("Largo pincelada");
         p.radioKuwahara    = max(1, barra("Radio Kuwahara"));
         p.fRelieve         = barra("Relieve x10") / 10.0;
-        p.fLapiz           = barra("Lapiz x10") / 10.0;
         p.contrasteL       = barra("Contraste paletas");
         p.cromaColor       = barra("Croma color x100") / 100.0;
         bool rotar         = barra("Rotar cubo") == 1;
@@ -365,11 +352,11 @@ int main(int argc, char** argv) {
         // ---- Texturas de las caras del cubo
         aTextura(frame, texCamara);
         aTextura(frameBA, texBadApple);
-        // Respuesta del kernel propio DoG sobre la cámara (K * I), con signo:
+        // Respuesta del kernel propio DoG sobre las manchas (K * I), con signo:
         // gris = 0 (zona plana), claro = lado claro del borde, oscuro = lado oscuro
         Mat respuesta;
-        if (modo == 0) { aTextura(etCPU.final, texFinal); etCPU.respLapiz.convertTo(respuesta, CV_8U, 3, 128); }
-        else           { aTextura(etGPU.final, texFinal); etGPU.respLapiz.convertTo(respuesta, CV_8U, 3, 128); }
+        if (modo == 0) { aTextura(etCPU.final, texFinal); etCPU.respBorde.convertTo(respuesta, CV_8U, 1000, 128); }
+        else           { aTextura(etGPU.final, texFinal); etGPU.respBorde.convertTo(respuesta, CV_8U, 1000, 128); }
         aTextura(respuesta, texKernel);
         etiquetar(texFinal,    "Resultado");
         etiquetar(texCamara,   "Camara");
@@ -392,7 +379,7 @@ int main(int argc, char** argv) {
         if (verEtapas) {
             if (modo == 0) etapasAImagenes(etCPU, frame, imgEtapas);
             else           etapasAImagenes(etGPU, frame, imgEtapas);
-            for (int i = 0; i < 12; i++) panelesEtapa[i].setImage(imgEtapas[i]);
+            for (int i = 0; i < NUM_ETAPAS; i++) panelesEtapa[i].setImage(imgEtapas[i]);
         }
 
         // ---- Rotación del cubo alrededor del eje Y
@@ -421,16 +408,16 @@ int main(int argc, char** argv) {
         snprintf(buf, sizeof buf,
                  "Modo: %s\n%s\nFPS: %.1f   RAM proceso: %.0f MB   CPU proceso: %.0f %% (%.1f ms CPU/frame)\n"
                  "GPU %s: uso %d %%  VRAM proceso %d MB\n"
-                 "Bilateral d: %d x%d pasadas   Kernel DoG: %dx%d   Pincelada L: %d",
+                 "Bilateral d: %d x%d pasadas   Kernel DoG: %dx%d   Radio Kuwahara: %d",
                  NOMBRES_MODO[modo], tiempos, fps, ram, cpu, cpuMsFrame,
                  ocl::Device::getDefault().name().c_str(), gpuUtil, gpuMem,
-                 p.bilateralD, p.pasadasBilateral, p.kernelDoG, p.kernelDoG, p.largoPincelada);
+                 p.bilateralD, p.pasadasBilateral, p.kernelDoG, p.kernelDoG, p.radioKuwahara);
         textoMetricas.setText(buf);
 
         csv << chrono::duration<double>(ahora - inicio).count() << ',' << modo << ','
             << p.bilateralD << ',' << p.pasadasBilateral << ',' << p.kernelDoG << ','
             << msCPU << ',' << msGPU << ',' << fps << ',' << ram << ',' << cpu << ','
-            << gpuUtil << ',' << gpuMem << ',' << p.largoPincelada << ',' << cpuMsFrame << '\n';
+            << gpuUtil << ',' << gpuMem << ',' << p.radioKuwahara << ',' << cpuMsFrame << '\n';
         if (++framesProcesados % 30 == 0) csv.flush();   // no perder datos si se cierra a la fuerza
 
         // ---- Eventos: VTK y ventana de controles

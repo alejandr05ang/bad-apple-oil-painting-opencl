@@ -37,16 +37,14 @@ class MainActivity : Activity() {
         Control("Bilateral d", 1, 31, 9, alSoltar = true),
         Control("Pasadas bilateral", 1, 6, 3),
         Control("Kernel DoG (n)", 3, 61, 7, alSoltar = true),
-        Control("Bordes x10", 0, 60, 40),
-        Control("Relieve x10", 0, 40, 8),
-        Control("Lápiz x10", 0, 40, 9),
-        Control("Largo pincelada", 0, 12, 3),
-        Control("Radio Kuwahara", 1, 12, 4),
+        Control("Bordes x10", 0, 10, 5),
+        Control("Relieve x10", 0, 40, 20),
+        Control("Radio Kuwahara", 1, 12, 6),
     )
     private val etapas = arrayOf(
         "Resultado final", "Máscara Bad Apple", "Bad Apple original",
-        "Reducción de ruido (bilateral)", "Borde de las manchas (DoG)", "Lápiz (DoG)",
-        "Trazos (flujo LIC)", "Manchas (Kuwahara)", "Color arrastrado (LIC)", "Relieve (luz)",
+        "Reducción de ruido (bilateral)", "Manchas (Kuwahara)", "Borde de las manchas (DoG)",
+        "Relieve (luz)",
     )
     private val nombresModo = arrayOf("CPU (cv::Mat)", "GPU (cv::UMat + OpenCL)", "AMBOS")
 
